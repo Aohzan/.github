@@ -39,8 +39,24 @@ jobs:
 
       - name: Merge
         if: steps.metadata.outputs.update-type != 'version-update:semver-major'
-        # The head commit that passed the checks, not a newer one
-        run: gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
+        # The head commit that passed the checks, not a newer one. Dependabot
+        # pull requests finish their checks together: retry when another merge
+        # moved the base branch at the same time.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if output=$(gh pr merge --squash --match-head-commit "$HEAD_SHA" "$PR_URL" 2>&1); then
+              echo "$output"
+              exit 0
+            fi
+            echo "$output" >&2
+            case "$output" in
+              *"Base branch was modified"*) ;;
+              *) exit 1 ;;
+            esac
+            # Jitter so that concurrent retries do not collide again
+            [ "$attempt" -lt 5 ] && sleep $((attempt * 10 + RANDOM % 10))
+          done
+          exit 1
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
